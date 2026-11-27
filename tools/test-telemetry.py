@@ -37,7 +37,37 @@ def main():
     assert 'log-policy' not in graph['syslogd']
     assert 'log-policy' in graph['kmsg-relay']
     bundle = (services / 'ok-all/contents').read_text().split()
-    assert 'telemetry' not in bundle and 'kmsg-relay' not in bundle
+    assert 'logging' in bundle
+    assert {'telemetry','kmsg-relay'} <= set((services/'logging/contents').read_text().split())
+
+    with tempfile.TemporaryDirectory(prefix='telemetry-gate-') as temporary:
+        root = Path(temporary)
+        service_root = root / 'etc/s6/source'
+        for name in ('ok-all', 'logging'):
+            (service_root/name).mkdir(parents=True)
+        (service_root/'ok-all/contents').write_text('network\nlogging\n')
+        (service_root/'logging/contents').write_text('telemetry\nkmsg-relay\n')
+        relay = root/'usr/libexec/kmsg-relay'
+        relay.parent.mkdir(parents=True)
+        relay.write_text('synthetic executable fixture')
+        relay.chmod(0o755)
+        configuration = root/'etc/phoebus-telemetry.conf'
+        valid = ('REMOTE_LOG_HOST=192.0.2.10\nSYSLOG_PORT=1514\n'
+                 'KERNEL_LOG_PORT=6666\nNETCONSOLE_PORT=6667\n'
+                 'NETCONSOLE_IFACE=\nTELEMETRY_INTERVAL=10\n')
+        configuration.write_text(valid)
+        configuration.chmod(0o600)
+        check = [sys.executable, str(ROOT/'sdk/rootfs/provision-telemetry.py'),
+                 '--check', str(root)]
+        assert subprocess.run(check, capture_output=True).returncode == 0
+        configuration.write_text(valid.replace('192.0.2.10', ''))
+        assert subprocess.run(check, capture_output=True).returncode != 0
+        configuration.write_text(valid)
+        (service_root/'ok-all/contents').write_text('network\n')
+        assert subprocess.run(check, capture_output=True).returncode != 0
+        (service_root/'ok-all/contents').write_text('network\nlogging\n')
+        relay.unlink()
+        assert subprocess.run(check, capture_output=True).returncode != 0
 
     with tempfile.TemporaryDirectory(prefix='phoebus-log-test-') as temporary:
         directory = Path(temporary)
@@ -88,7 +118,7 @@ def main():
         finally:
             process.terminate()
             process.wait(timeout=3)
-    print('PASS: dependency graph, UDP channels, source filtering, duplicate lock, private files, bounded rotation')
+    print('PASS: mandatory logging build gates, dependency graph, UDP channels, source filtering, duplicate lock, private files, bounded rotation')
 
 
 if __name__ == '__main__':

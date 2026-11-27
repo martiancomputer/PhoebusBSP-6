@@ -13,6 +13,7 @@
 #include <linux/kernel.h>
 #include <linux/compiler.h>
 #include <linux/netdevice.h>
+#include <linux/sysfs.h>
 #include <net/hotdata.h>
 #include <linux/platform_device.h>
 #include <linux/etherdevice.h>
@@ -1355,10 +1356,10 @@ static inline void rtk_gmac_set_rxbufsize (struct re_private_root *root_cp)
 }
 
 
-
 static DEFINE_MUTEX(re8686_tx_hook_mutex);
 
-int re8686_register_txfunc(tfunc_t pfunc){
+int re8686_register_txfunc(tfunc_t pfunc)
+{
 	struct re_private_root *root_cp = &re_private_data_root;
 
 	mutex_lock(&re8686_tx_hook_mutex);
@@ -1373,16 +1374,20 @@ int re8686_unregister_txfunc(tfunc_t pfunc)
 	struct re_private_root *root_cp = &re_private_data_root;
 
 	mutex_lock(&re8686_tx_hook_mutex);
+
 	if (READ_ONCE(root_cp->txfunc) != pfunc) {
 		mutex_unlock(&re8686_tx_hook_mutex);
 		return -ENOENT;
 	}
+
 	WRITE_ONCE(root_cp->txfunc, NULL);
+
 	synchronize_rcu();
+
 	mutex_unlock(&re8686_tx_hook_mutex);
+
 	return 0;
 }
-
 atomic_t lock_tx_tail = ATOMIC_INIT(0);
 
 int re8686_register_rxfunc_by_port(unsigned int gmac, unsigned int port, p2rfunc_t pfunc)
@@ -5352,22 +5357,27 @@ TX_BACKUP_RING_RETRY:
 	return NETDEV_TX_OK;
 }
 
-__IRAM_NIC int re8670_start_xmit (struct sk_buff *skb, struct net_device *dev)	//shlee temp, fix this later
+__IRAM_NIC int re8670_start_xmit(struct sk_buff *skb,
+                                struct net_device *dev)
 {
 	struct re_private_root *root_cp = &re_private_data_root;
 	tfunc_t txfunc;
 	int ret;
 
 	rcu_read_lock();
+
 	txfunc = READ_ONCE(root_cp->txfunc);
+
 	if (txfunc)
 		ret = txfunc(skb, dev);
 	else
-		ret = re8670_start_xmit_txInfo(skb,dev,NULL,NULL);
+        ret = re8670_start_xmit_txInfo(
+            skb, dev, NULL, NULL);
+
 	rcu_read_unlock();
+
 	return ret;
 }
-
 /* Set or clear the multicast filter for this adaptor.
    This routine is not state sensitive and need not be SMP locked. */
 static void __re8670_set_rx_mode (unsigned int gmac)
@@ -12099,6 +12109,26 @@ static int rtk_gmac_customize_re_private_data_init(unsigned int gmac, struct dev
 	return 0;
 }
 
+/* Export the same mask that FC's TX hook consumes. Interface suffixes are not
+ * VLAN IDs or reliable physical-port numbers on this driver. */
+static ssize_t rtk_tx_port_mask_show(struct device *device,
+				   struct device_attribute *attr, char *buf)
+{
+	struct net_device *dev = to_net_dev(device);
+
+	return sysfs_emit(buf, "0x%x\n", READ_ONCE(DEVPRIV(dev)->txPortMask));
+}
+static DEVICE_ATTR_RO(rtk_tx_port_mask);
+
+static struct attribute *rtk_port_attrs[] = {
+	&dev_attr_rtk_tx_port_mask.attr,
+	NULL,
+};
+
+static const struct attribute_group rtk_port_group = {
+	.attrs = rtk_port_attrs,
+};
+
 static int rtk_gmac_register_root_netdev(unsigned int base, int irq)
 {
 	struct net_device *dev_temp;
@@ -12113,6 +12143,7 @@ static int rtk_gmac_register_root_netdev(unsigned int base, int irq)
 
 	sprintf(dev_temp->name, rtl8686_dev_table[0].ifname);
 	dev_temp->netdev_ops = &rtl_netdevops;
+	dev_temp->sysfs_groups[0] = &rtk_port_group;
 	dev_temp->watchdog_timeo = TX_TIMEOUT;
 	
 #ifdef CONFIG_REALTEK_HW_LSO
@@ -12207,6 +12238,7 @@ static int rtk_gmac_register_other_netdev(void)
 		if (ROOTDEV->dev.parent)
 			SET_NETDEV_DEV(dev, ROOTDEV->dev.parent);
 		dev->netdev_ops = &rtl_netdevops;
+		dev->sysfs_groups[0] = &rtk_port_group;
 		dev->watchdog_timeo = TX_TIMEOUT;
 		// priv data setting
 		switch(rtl8686_dev_table[i].ifflag)

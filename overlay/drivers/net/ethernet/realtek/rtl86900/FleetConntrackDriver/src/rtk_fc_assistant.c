@@ -20,15 +20,16 @@
 #include <linux/srcu.h>
 #include <net/addrconf.h>
 #include <net/netfilter/nf_conntrack.h>
-#include <net/netfilter/nf_conntrack_core.h>
 #ifdef CONFIG_RTK_FC_TCP_SPI_SUPPORT
 #if LINUX_VERSION_CODE < KERNEL_VERSION(5,10,0)
 #include <net/netfilter/nf_conntrack_l3proto.h>
 #endif
 #include <net/netfilter/nf_conntrack_l4proto.h>
+#include <net/netfilter/nf_conntrack_core.h>
 #endif
 
 #if defined(CONFIG_RTK_L34_XPON_PLATFORM)
+#include <asm/cacheflush.h>
 #include "re8686_nic.h"
 #elif defined(CONFIG_RTK_L34_G3_PLATFORM)
 #include "ca_ext.h"
@@ -67,6 +68,9 @@ void (*g_rcu_read_unlock_bh)(void);
 void (*g_call_rcu)(struct rcu_head *head, rcu_callback_t func);
 void (*g_synchronize_rcu)(void);
 int (*g_irq_set_affinity_hint)(unsigned int irq, const struct cpumask *m);
+/*
+The old function-pointer assignment used an obsolete conntrack ABI.
+*/
 #ifdef CONFIG_RTK_FC_TCP_SPI_SUPPORT
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(5,10,0)
 bool (*g_nf_ct_get_tuple)(const struct sk_buff *skb,
@@ -537,8 +541,8 @@ int  rtk_fc_neigh_for_each_read(struct neigh_table *tbl, int (*cb)(struct neighb
 	int ret = -1;
 
 	rtk_fc_g_rcu_read_lock_bh();
-	/* Pin the hash table before reading nht so resizes cannot move links
-	 * between buckets during this existence scan.
+	/* Rehash moves each neighbour's hash link between buckets. Pin the
+	 * table for a complete existence scan, as neigh_for_each() does.
 	 */
 	read_lock(&tbl->lock);
 	nht = rcu_dereference_bh(tbl->nht);
@@ -594,9 +598,12 @@ int rtk_fc_g_irq_set_affinity_hint(unsigned int irq, const struct cpumask *m)
 {
 	return g_irq_set_affinity_hint(irq, m);
 }
-void rtk_fc_g_nf_ct_iterate_cleanup(struct net *net,
-			   int (*iter)(struct nf_conn *i, void *data),
-			   void *data, u32 portid, int report)
+void rtk_fc_g_nf_ct_iterate_cleanup(
+    struct net *net,
+    int (*iter)(struct nf_conn *, void *),
+    void *data,
+    u32 portid,
+    int report)
 {
 #if IS_BUILTIN(CONFIG_NF_CONNTRACK)
 	const struct nf_ct_iter_data iter_data = {
@@ -611,7 +618,6 @@ void rtk_fc_g_nf_ct_iterate_cleanup(struct net *net,
 	pr_warn_once("FleetConntrack: conntrack cleanup unavailable\n");
 #endif
 }
-
 #ifdef CONFIG_RTK_FC_TCP_SPI_SUPPORT
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(5,10,0)
 bool rtk_fc_g_nf_ct_get_tuple(const struct sk_buff *skb,
@@ -678,6 +684,7 @@ int rtk_fc_g_ct_helper_exist_check(struct nf_conn *ct, struct nf_conntrack_helpe
 	g_irq_set_affinity_hint = irq_set_affinity_hint;
 	
 #if IS_BUILTIN(CONFIG_NF_CONNTRACK)
+
 #ifdef CONFIG_RTK_FC_TCP_SPI_SUPPORT
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(5,10,0)
 	g_nf_ct_get_tuple = rtk_fc_nf_ct_get_tuple;

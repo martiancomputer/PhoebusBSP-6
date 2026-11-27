@@ -8368,7 +8368,7 @@ int rtk_fc_proc_devGwMac_set(struct file *filp, const char *buff,unsigned long l
 	if (buff)
 	{
 		/* copy data to the buffer */
-		strncpy(tmpBuf+1, buff, strlen);
+		memcpy(tmpBuf + 1, buff, strlen);
 		tmpBuf[strlen] = '\0';
 		tmpBuf[0] = ' ';
 
@@ -11498,7 +11498,8 @@ int rtk_fc_proc_wanPortMask_set(struct file *filp, const char *buff,unsigned lon
 
 	// MAC port as wan
 	portmask = simple_strtol(split_str, NULL, 0);
-	rtk_fc_wan_portmask_set(portmask);
+	if (rtk_fc_wan_portmask_set(portmask) != RTK_FC_RET_OK)
+		return -EIO;
 
 	// WLAN DEVIDX as wan
 	split_str=strsep(&strptr," ");	//get detail portmask setting
@@ -12994,6 +12995,7 @@ int rtk_fc_proc_hwnat_mode_selection_get(struct seq_file *s, void *v)
 int rtk_fc_proc_hwnat_mode_selection_set(struct file *filp, const char *buff, unsigned long count, void *data)
 {
 	int idx = _rtk_fc_proc_parsing_string_to_integer(buff, count);
+	int ret;
 
 	// backward compatible
 	if(idx == 100) idx = RT_FLOW_HWNAT_MODE_SPEC_TEST;
@@ -13002,12 +13004,16 @@ int rtk_fc_proc_hwnat_mode_selection_set(struct file *filp, const char *buff, un
 		goto ERR;
 
 	if(idx == RT_FLOW_HWNAT_MODE_TRAP_ALL){	//trap by acl to make sure sw only
-		assert_ok(_rtk_rg_aclAndCfReservedRuleAdd(RTK_FC_ACLANDCF_RESERVED_ALL_TRAP, NULL));
+		ret = _rtk_rg_aclAndCfReservedRuleAdd(RTK_FC_ACLANDCF_RESERVED_ALL_TRAP, NULL);
+		if (ret != RT_ERR_RG_OK)
+			return -EIO;
 #if defined(CONFIG_RTK_L34_G3_PLATFORM)
 		assert_ok(rtk_fc_asic_l2te_policer_enable_set(DISABLED));	//make sure not drop by L2 storm ctrl
 #endif
 	}else{
-		assert_ok(_rtk_rg_aclAndCfReservedRuleDel(RTK_FC_ACLANDCF_RESERVED_ALL_TRAP));
+		ret = _rtk_rg_aclAndCfReservedRuleDel(RTK_FC_ACLANDCF_RESERVED_ALL_TRAP);
+		if (ret != RT_ERR_RG_OK)
+			return -EIO;
 #if defined(CONFIG_RTK_L34_G3_PLATFORM)
 		assert_ok(rtk_fc_asic_l2te_policer_enable_set(ENABLED));
 #endif
@@ -20605,7 +20611,13 @@ void rtk_fc_proc_init(void)
 				break;
 		}
 
-		p = RTK_FC_HELPER_MGR_PROC_CREATE_DATA(fcProc[i].name, S_IRUGO, tmpDir, fcProc[i].pProc_fops, NULL);
+		/* The management worker retains NET_ADMIN and ordinary root-owner
+         * access, without DAC override. Keep reads public and permit the
+         * root-owned acceleration-mode control to be written directly. */
+        p = RTK_FC_HELPER_MGR_PROC_CREATE_DATA(fcProc[i].name,
+                (fcProc[i].set == rtk_fc_proc_hwnat_mode_selection_set) ?
+                (S_IRUGO | S_IWUSR) : S_IRUGO,
+                tmpDir, fcProc[i].pProc_fops, NULL);
 		if(!p){
 			printk("create proc %s failed!\n",fcProc[i].name);
 		}
@@ -20622,6 +20634,11 @@ void rtk_fc_proc_exit(void)
 	{
 		struct proc_dir_entry *tmpDir=NULL;
 
+		if(fcProc[i].pProc_fops)
+		{
+			RTK_FC_HELPER_MGR_PROC_FOPS_KFREE(fcProc[i].pProc_fops);
+			fcProc[i].pProc_fops = NULL;
+		}
 		switch(fcProc[i].dir)
 		{
 			case PROC_DIR_SW_DUMP:
@@ -20641,12 +20658,6 @@ void rtk_fc_proc_exit(void)
 		}
 
 		remove_proc_entry(fcProc[i].name, tmpDir);
-		/* Removal drains proc readers before their operations are released. */
-		if(fcProc[i].pProc_fops)
-		{
-			RTK_FC_HELPER_MGR_PROC_FOPS_KFREE(fcProc[i].pProc_fops);
-			fcProc[i].pProc_fops = NULL;
-		}
 	}
 
 	proc_remove(rtk_rg_hw_dump_proc_dir);

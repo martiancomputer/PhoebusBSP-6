@@ -64,6 +64,8 @@ cp -a "$SDK/vendor/include/dt-bindings/soc/9607xc_irqs.h"   "$K/include/dt-bindi
 # (overlay/ holds the exact ported sources — robust against CRLF/fuzz that a
 #  unified-diff patch trips on; docs/port-vs-upstream-*.diff is the human changelog)
 cp -a "$BSP/overlay/." "$K/"
+python3 "$BSP/tools/embed-radio-calibration.py" "$K" ${RADIO_CALIBRATION_JSON:+"$RADIO_CALIBRATION_JSON"}
+patch -d "$K" -p1 < "$BSP/patches/proc-entry-inode-id.patch"
 
 # --- 5. rootfs (BEFORE the kernel: the initramfs is baked in during the kernel build) ---
 "$SDK/rootfs/build-rootfs.sh" "$WORK/rootfs-tree"
@@ -93,6 +95,23 @@ MODDIR="$WORK/rootfs-tree/lib/modules/$KREL/kernel/drivers/net/ethernet/realtek"
 mkdir -p "$MODDIR"
 cp "$FC_KO" "$MODDIR/rtk_fc.ko"
 printf 'kernel/drivers/net/ethernet/realtek/rtk_fc.ko:\n' > "$WORK/rootfs-tree/lib/modules/$KREL/modules.dep"
+# Programs stay compressed in RAM; /etc, /run, /tmp and /var remain writable.
+# Preserve the normal staging tree for incremental rebuilds and inspection.
+sh "$BSP/tools/build-rescue.sh"
+if grep -q '^CONFIG_NET_SCH_CAKE=m$' "$K/.config"; then
+	make -C "$K" -j"$JOBS" net/sched/sch_cake.ko
+	install -D -m 0644 "$K/net/sched/sch_cake.ko" "$WORK/rootfs-tree/lib/modules/$KREL/kernel/net/sched/sch_cake.ko"
+else
+	rm -f "$WORK/rootfs-tree/lib/modules/$KREL/kernel/net/sched/sch_cake.ko"
+fi
+if command -v depmod >/dev/null 2>&1; then
+	cp "$K/modules.builtin" "$K/modules.builtin.modinfo" "$WORK/rootfs-tree/lib/modules/$KREL/"
+	printf 'kernel/drivers/net/ethernet/realtek/rtk_fc.ko\n' > "$WORK/rootfs-tree/lib/modules/$KREL/modules.order"
+	depmod -b "$WORK/rootfs-tree" "$KREL"
+fi
+python3 "$BSP/tools/pack-ram-rootfs.py" "$WORK/rootfs-tree" "$WORK/ram-rootfs" "$WORK/rescue/busybox-static"
+sed -i 's|^CONFIG_INITRAMFS_SOURCE=.*|CONFIG_INITRAMFS_SOURCE="../ram-rootfs ../../sdk/rootfs/initramfs-devnodes.txt"|' "$K/.config"
+make -C "$K" olddefconfig
 # Relink the initramfs after adding the module to its source tree.
 rm -f "$K/usr/initramfs_data.cpio" "$K/usr/initramfs_data.cpio.lz4" \
 	"$K/usr/initramfs_inc_data"

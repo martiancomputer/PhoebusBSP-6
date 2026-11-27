@@ -1,9 +1,9 @@
 #!/bin/bash
-# Cross-build BSP's network-facing userspace layer.
+# Cross-build BSP-6's network-facing userspace layer.
 #
 # The shared SDK now installs its tracked rootfs/usr tree and can build
 # wireless_tools when a suitable source tree is available. This script remains
-# responsible for the complete BSP networking set: hostapd (+libnl), iptables,
+# responsible for the complete BSP-6 networking set: hostapd (+libnl), iptables,
 # dropbear/libxcrypt, dnsmasq, and a deterministic vendor wireless_tools build.
 #
 # Historically, omitting this stage produced a clean build with working radios
@@ -32,14 +32,14 @@ STAGING="$WORK/staging"
 
 # --- locate the vendor GPL drop -------------------------------------------
 if [ -z "$VENDOR_SDK" ]; then
-        for c in "$WORK/vendor-cache" "$BSP/../vendor-sdk" \
-                 "$BSP/../rtl8198d-sdk-main"; do
-                [ -d "$c/user" ] && { VENDOR_SDK=$(cd "$c" && pwd); break; }
-        done
+	for c in "$WORK/vendor-cache" "$BSP/../vendor-sdk" \
+	         "$BSP/../rtl8198d-sdk-main"; do
+		[ -d "$c/user" ] && { VENDOR_SDK=$(cd "$c" && pwd); break; }
+	done
 fi
 
 # Fail loudly rather than relying on an SDK-side optional wireless_tools build.
-# BSP uses the explicitly located vendor tree below so iwpriv availability is
+# BSP-6 uses the explicitly located vendor tree below so iwpriv availability is
 # deterministic; the Realtek private MIB is part of the board bring-up path.
 WT_SRC="$VENDOR_SDK/user/wireless_tools"
 # dnsmasq is the one source NOT taken from the vendor drop. The drop's
@@ -70,18 +70,18 @@ OPENSSL_URL="https://github.com/openssl/openssl/releases/download/openssl-$OPENS
 
 missing=""
 for d in "$WT_SRC"; do
-        [ -d "$d" ] || missing="$missing\n    $d"
+	[ -d "$d" ] || missing="$missing\n    $d"
 done
 if [ -n "$VENDOR_SDK" ] && [ -n "$missing" ] || [ -z "$VENDOR_SDK" ]; then
-        if [ -z "$VENDOR_SDK" ]; then
-                echo "ERROR: vendor GPL drop not found." >&2
-        else
-                echo "ERROR: vendor GPL drop at $VENDOR_SDK is missing:" >&2
-                printf "$missing\n" >&2
-        fi
-        echo "  Pass it explicitly:  VENDOR_SDK=/path/to/rtl8198d-sdk-main $0 $OUT" >&2
-        echo "  It is the unpacked Realtek GPL release; it is not in any repo." >&2
-        exit 1
+	if [ -z "$VENDOR_SDK" ]; then
+		echo "ERROR: vendor GPL drop not found." >&2
+	else
+		echo "ERROR: vendor GPL drop at $VENDOR_SDK is missing:" >&2
+		printf "$missing\n" >&2
+	fi
+	echo "  Pass it explicitly:  VENDOR_SDK=/path/to/rtl8198d-sdk-main $0 $OUT" >&2
+	echo "  It is the unpacked Realtek GPL release; it is not in any repo." >&2
+	exit 1
 fi
 
 command -v "${CROSS_COMPILE}gcc" >/dev/null || { echo "ERROR: ${CROSS_COMPILE}gcc not on PATH" >&2; exit 1; }
@@ -91,32 +91,32 @@ mkdir -p "$WORK" "$STAGING" "$OUT/sbin" "$OUT/lib" "$OUT/usr/sbin"
 say() { echo "userspace: $*"; }
 
 fetch_source() {
-        name=$1 url=$2 sha=$3 archive=$4 dest=$5
-        mkdir -p "$WORK/dl"
-        tarball="$WORK/dl/$archive"
-        if [ ! -f "$tarball" ] ||
-           ! echo "$sha  $tarball" | sha256sum -c - >/dev/null 2>&1; then
-                rm -f "$tarball"
-                curl -fL --retry 3 -o "$tarball" "$url"
-                echo "$sha  $tarball" | sha256sum -c - >/dev/null || {
-                        echo "ERROR: $name archive failed its sha256 check" >&2
-                        exit 1
-                }
-        fi
-        rm -rf "$dest"; mkdir -p "$dest"
-        tar xf "$tarball" -C "$dest" --strip-components=1
+	name=$1 url=$2 sha=$3 archive=$4 dest=$5
+	mkdir -p "$WORK/dl"
+	tarball="$WORK/dl/$archive"
+	if [ ! -f "$tarball" ] ||
+	   ! echo "$sha  $tarball" | sha256sum -c - >/dev/null 2>&1; then
+		rm -f "$tarball"
+		curl -fL --retry 3 -o "$tarball" "$url"
+		echo "$sha  $tarball" | sha256sum -c - >/dev/null || {
+			echo "ERROR: $name archive failed its sha256 check" >&2
+			exit 1
+		}
+	fi
+	rm -rf "$dest"; mkdir -p "$dest"
+	tar xf "$tarball" -C "$dest" --strip-components=1
 }
 
 # --- 1. libnl (hostapd's nl80211 transport) --------------------------------
 if [ ! -f "$STAGING/.libnl-$LIBNL_VER" ]; then
-        say "libnl-$LIBNL_VER"
-        fetch_source "libnl-$LIBNL_VER" "$LIBNL_URL" "$LIBNL_SHA256" \
-                "libnl-$LIBNL_VER.tar.gz" "$WORK/libnl"
-        ( cd "$WORK/libnl"
-          ./configure --host="$HOST" --prefix="$STAGING" \
-                      --disable-cli --disable-static --enable-shared >/dev/null
-          make -j"$(nproc)" >/dev/null && make install >/dev/null )
-        touch "$STAGING/.libnl-$LIBNL_VER"
+	say "libnl-$LIBNL_VER"
+	fetch_source "libnl-$LIBNL_VER" "$LIBNL_URL" "$LIBNL_SHA256" \
+		"libnl-$LIBNL_VER.tar.gz" "$WORK/libnl"
+	( cd "$WORK/libnl"
+	  ./configure --host="$HOST" --prefix="$STAGING" \
+	              --disable-cli --disable-static --enable-shared >/dev/null
+	  make -j"$(nproc)" >/dev/null && make install >/dev/null )
+	touch "$STAGING/.libnl-$LIBNL_VER"
 fi
 # -L (dereference), NOT -a alone. libtool installs libnl-3.so.200 as a symlink to
 # libnl-3.so.200.20.0; `cp -a` copies the *link* and leaves it dangling in the
@@ -125,8 +125,8 @@ fi
 #     cannot open shared object file: No such file or directory
 # Copying the target under the SONAME is what the loader actually wants.
 for l in libnl-3.so.200 libnl-genl-3.so.200; do
-        rm -f "$OUT/lib/$l"          # cp refuses to write *through* a dangling link
-        cp -aL "$STAGING/lib/$l" "$OUT/lib/$l"
+	rm -f "$OUT/lib/$l"          # cp refuses to write *through* a dangling link
+	cp -aL "$STAGING/lib/$l" "$OUT/lib/$l"
 done
 
 # --- 2. openssl (static; SAE needs real EC crypto) -------------------------
@@ -136,23 +136,26 @@ done
 #     undefined reference to `crypto_bignum_deinit'
 # The shipped hostapd.conf uses `wpa_key_mgmt=WPA-PSK SAE` and `sae_pwe=2`, so
 # SAE is not optional here -- build openssl and use CONFIG_TLS=openssl.
-if [ ! -f "$STAGING/.openssl-$OPENSSL_VER" ]; then
-        say "openssl-$OPENSSL_VER LTS (static libcrypto/libssl for SAE)"
-        fetch_source "openssl-$OPENSSL_VER" "$OPENSSL_URL" "$OPENSSL_SHA256" \
-                "openssl-$OPENSSL_VER.tar.gz" "$WORK/openssl"
-        ( cd "$WORK/openssl"
-          ./Configure linux-mips32 --prefix="$STAGING" \
-              --cross-compile-prefix="$CROSS_COMPILE" \
-              no-shared no-async no-dso no-engine no-tests no-ssl3 no-comp >/dev/null
-          make -j"$(nproc)" build_libs >/dev/null
-          make install_dev >/dev/null )
-        touch "$STAGING/.openssl-$OPENSSL_VER"
+if [ ! -f "$STAGING/.openssl-$OPENSSL_VER-runtime-paths" ]; then
+	say "openssl-$OPENSSL_VER LTS (static libcrypto/libssl for SAE)"
+	fetch_source "openssl-$OPENSSL_VER" "$OPENSSL_URL" "$OPENSSL_SHA256" \
+		"openssl-$OPENSSL_VER.tar.gz" "$WORK/openssl"
+	( cd "$WORK/openssl"
+	  export PATH="$(dirname "$(command -v "${CROSS_COMPILE}gcc")"):$PATH"
+	  OPENSSL_CROSS=$(basename "$CROSS_COMPILE")
+	  ./Configure linux-mips32 --prefix=/usr --openssldir=/etc/ssl --libdir=lib \
+	      --cross-compile-prefix="$OPENSSL_CROSS" \
+	      no-shared no-async no-dso no-engine no-tests no-ssl3 no-comp >/dev/null
+	  make -j"$(nproc)" build_libs >/dev/null
+	  make DESTDIR="$WORK/openssl-install" install_dev >/dev/null
+	  cp -a "$WORK/openssl-install/usr/." "$STAGING/" )
+	touch "$STAGING/.openssl-$OPENSSL_VER-runtime-paths"
 fi
 
 # --- 3. hostapd ------------------------------------------------------------
 say "hostapd-$HOSTAPD_VER (nl80211, openssl crypto, WPA2 + WPA3/SAE)"
 fetch_source "hostapd-$HOSTAPD_VER" "$HOSTAPD_URL" "$HOSTAPD_SHA256" \
-        "hostapd-$HOSTAPD_VER.tar.gz" "$WORK/hostapd"
+	"hostapd-$HOSTAPD_VER.tar.gz" "$WORK/hostapd"
 # This option set is the one that produced a working SAE hostapd for the 6.18
 # image; do not swap TLS=openssl for internal without re-checking SAE links.
 cat > "$WORK/hostapd/hostapd/.config" <<'CFG'
@@ -245,7 +248,7 @@ ${CROSS_COMPILE}strip "$OUT/lib/libatomic.so.1" 2>/dev/null || true
 # --- 4. iptables (legacy setsockopt backend) -------------------------------
 say "iptables-$IPTABLES_VER (legacy backend)"
 fetch_source "iptables-$IPTABLES_VER" "$IPTABLES_URL" "$IPTABLES_SHA256" \
-        "iptables-$IPTABLES_VER.tar.xz" "$WORK/iptables"
+	"iptables-$IPTABLES_VER.tar.xz" "$WORK/iptables"
 ( cd "$WORK/iptables"
   # These three need libraries we do not ship; none matter for NAT.
   rm -f extensions/libxt_connlabel.c extensions/libxt_macrange.c extensions/libxt_TCPTERMAC.c
@@ -268,7 +271,7 @@ fetch_source "iptables-$IPTABLES_VER" "$IPTABLES_URL" "$IPTABLES_SHA256" \
 cp "$WORK/iptables/iptables/xtables-legacy-multi" "$OUT/sbin/xtables-multi"
 ${CROSS_COMPILE}strip "$OUT/sbin/xtables-multi" 2>/dev/null || true
 for t in iptables iptables-save iptables-restore ip6tables ip6tables-save ip6tables-restore; do
-        ln -sf xtables-multi "$OUT/sbin/$t"
+	ln -sf xtables-multi "$OUT/sbin/$t"
 done
 cp -a "$SYSROOT/lib/libresolv.so.2" "$OUT/lib/" 2>/dev/null || true
 
@@ -277,28 +280,28 @@ cp -a "$SYSROOT/lib/libresolv.so.2" "$OUT/lib/" 2>/dev/null || true
 # with:  sysoptions.h:239: #error "DROPBEAR_SVR_PASSWORD_AUTH requires `crypt()'."
 # libxcrypt is NOT in the vendor GPL drop, so it has to be found separately.
 if [ ! -f "$STAGING/lib/libcrypt.a" ]; then
-        if [ -z "$LIBXCRYPT_SRC" ]; then
-                for c in "$BSP/../OpenWRT1500/sdk-rtl9607c-6.18/net-build/libxcrypt" \
-                         "$HOME/OpenWRT1500/sdk-rtl9607c-6.18/net-build/libxcrypt" \
-                         "$VENDOR_SDK/lib/libxcrypt"; do
-                        [ -f "$c/configure" ] && { LIBXCRYPT_SRC=$(cd "$c" && pwd); break; }
-                done
-        fi
-        if [ -z "$LIBXCRYPT_SRC" ]; then
-                echo "ERROR: libxcrypt source not found, and the toolchain sysroot has no crypt()." >&2
-                echo "  dropbear's password auth cannot be built without it, and the image" >&2
-                echo "  provisions an admin password hash in /etc/shadow, so pubkey-only is" >&2
-                echo "  not a usable fallback here." >&2
-                echo "  Set LIBXCRYPT_SRC=/path/to/libxcrypt (4.4.x) and re-run." >&2
-                exit 1
-        fi
-        say "libxcrypt $(basename "$LIBXCRYPT_SRC") (static libcrypt for dropbear)"
-        rm -rf "$WORK/libxcrypt"; cp -a "$LIBXCRYPT_SRC" "$WORK/libxcrypt"
-        ( cd "$WORK/libxcrypt"
-          make clean >/dev/null 2>&1 || true
-          ./configure --host="$HOST" --prefix="$STAGING" \
-                      --disable-shared --enable-static --disable-werror >/dev/null
-          make -j"$(nproc)" >/dev/null && make install >/dev/null )
+	if [ -z "$LIBXCRYPT_SRC" ]; then
+		for c in "$BSP/../OpenWRT1500/sdk-rtl9607c-6.18/net-build/libxcrypt" \
+		         "$HOME/OpenWRT1500/sdk-rtl9607c-6.18/net-build/libxcrypt" \
+		         "$VENDOR_SDK/lib/libxcrypt"; do
+			[ -f "$c/configure" ] && { LIBXCRYPT_SRC=$(cd "$c" && pwd); break; }
+		done
+	fi
+	if [ -z "$LIBXCRYPT_SRC" ]; then
+		echo "ERROR: libxcrypt source not found, and the toolchain sysroot has no crypt()." >&2
+		echo "  dropbear's password auth cannot be built without it, and the image" >&2
+		echo "  provisions an admin password hash in /etc/shadow, so pubkey-only is" >&2
+		echo "  not a usable fallback here." >&2
+		echo "  Set LIBXCRYPT_SRC=/path/to/libxcrypt (4.4.x) and re-run." >&2
+		exit 1
+	fi
+	say "libxcrypt $(basename "$LIBXCRYPT_SRC") (static libcrypt for dropbear)"
+	rm -rf "$WORK/libxcrypt"; cp -a "$LIBXCRYPT_SRC" "$WORK/libxcrypt"
+	( cd "$WORK/libxcrypt"
+	  make clean >/dev/null 2>&1 || true
+	  ./configure --host="$HOST" --prefix="$STAGING" \
+	              --disable-shared --enable-static --disable-werror >/dev/null
+	  make -j"$(nproc)" >/dev/null && make install >/dev/null )
 fi
 
 # --- 6. dropbear -----------------------------------------------------------
@@ -307,12 +310,12 @@ mkdir -p "$WORK/dl"
 DROPBEAR_TAR="$WORK/dl/dropbear-$DROPBEAR_VER.tar.bz2"
 if [ ! -f "$DROPBEAR_TAR" ] ||
    ! echo "$DROPBEAR_SHA256  $DROPBEAR_TAR" | sha256sum -c - >/dev/null 2>&1; then
-        rm -f "$DROPBEAR_TAR"
-        curl -fL --retry 3 -o "$DROPBEAR_TAR" "$DROPBEAR_URL"
-        echo "$DROPBEAR_SHA256  $DROPBEAR_TAR" | sha256sum -c - >/dev/null || {
-                echo "ERROR: dropbear-$DROPBEAR_VER archive failed its sha256 check" >&2
-                exit 1
-        }
+	rm -f "$DROPBEAR_TAR"
+	curl -fL --retry 3 -o "$DROPBEAR_TAR" "$DROPBEAR_URL"
+	echo "$DROPBEAR_SHA256  $DROPBEAR_TAR" | sha256sum -c - >/dev/null || {
+		echo "ERROR: dropbear-$DROPBEAR_VER archive failed its sha256 check" >&2
+		exit 1
+	}
 fi
 rm -rf "$WORK/dropbear"; mkdir -p "$WORK/dropbear"
 tar xf "$DROPBEAR_TAR" -C "$WORK/dropbear" --strip-components=1
@@ -327,7 +330,7 @@ tar xf "$DROPBEAR_TAR" -C "$WORK/dropbear" --strip-components=1
 cp "$WORK/dropbear/dropbearmulti" "$OUT/sbin/dropbearmulti"
 ${CROSS_COMPILE}strip "$OUT/sbin/dropbearmulti" 2>/dev/null || true
 for t in dropbear dropbearkey dropbearconvert scp; do
-        ln -sf dropbearmulti "$OUT/sbin/$t"
+	ln -sf dropbearmulti "$OUT/sbin/$t"
 done
 
 # --- 7. wireless_tools -----------------------------------------------------
@@ -339,7 +342,7 @@ rm -rf "$WORK/wt"; cp -a "$WT_SRC" "$WORK/wt"
   make CC="${CROSS_COMPILE}gcc" AR="${CROSS_COMPILE}ar" RANLIB="${CROSS_COMPILE}ranlib" \
        LDFLAGS="-lm" -j"$(nproc)" >/dev/null 2>&1 || true )
 for b in iwconfig iwlist iwpriv iwgetid; do
-        [ -f "$WORK/wt/$b" ] && { cp "$WORK/wt/$b" "$OUT/sbin/$b"; ${CROSS_COMPILE}strip "$OUT/sbin/$b" 2>/dev/null || true; }
+	[ -f "$WORK/wt/$b" ] && { cp "$WORK/wt/$b" "$OUT/sbin/$b"; ${CROSS_COMPILE}strip "$OUT/sbin/$b" 2>/dev/null || true; }
 done
 cp -a "$SYSROOT/lib/libm.so.6" "$OUT/lib/" 2>/dev/null || true
 
@@ -358,17 +361,17 @@ TAR="$WORK/dl/dnsmasq-$DNSMASQ_VER.tar.xz"
 # Verify on every run, not just after downloading: a truncated or tampered
 # cache file must not be trusted just because it is already on disk.
 if [ ! -f "$TAR" ] || ! echo "$DNSMASQ_SHA256  $TAR" | sha256sum -c - >/dev/null 2>&1; then
-        rm -f "$TAR"
-        curl -fL --retry 3 -o "$TAR" "$DNSMASQ_URL"
-        echo "$DNSMASQ_SHA256  $TAR" | sha256sum -c - >/dev/null \
-                || { echo "ERROR: dnsmasq-$DNSMASQ_VER.tar.xz failed its sha256 check" >&2; exit 1; }
+	rm -f "$TAR"
+	curl -fL --retry 3 -o "$TAR" "$DNSMASQ_URL"
+	echo "$DNSMASQ_SHA256  $TAR" | sha256sum -c - >/dev/null \
+		|| { echo "ERROR: dnsmasq-$DNSMASQ_VER.tar.xz failed its sha256 check" >&2; exit 1; }
 fi
 rm -rf "$WORK/dnsmasq"; mkdir -p "$WORK/dnsmasq"
 tar xf "$TAR" -C "$WORK/dnsmasq" --strip-components=1
 ( cd "$WORK/dnsmasq"
   make -j"$(nproc)" \
        CC="${CROSS_COMPILE}gcc" \
-       COPTS="-DNO_DHCP -DNO_DHCP6 -DNO_TFTP -DNO_DNSSEC -DNO_AUTH -DNO_SCRIPT -DNO_DUMPFILE -DNO_IPSET -DNO_LOOP" \
+       COPTS="-DNO_DHCP -DNO_DHCP6 -DNO_TFTP -DNO_DNSSEC -DNO_AUTH -DNO_SCRIPT -DNO_DUMPFILE -DNO_LOOP" \
        >/dev/null )
 cp "$WORK/dnsmasq/src/dnsmasq" "$OUT/usr/sbin/dnsmasq"
 ${CROSS_COMPILE}strip "$OUT/usr/sbin/dnsmasq" 2>/dev/null || true
@@ -377,11 +380,11 @@ ${CROSS_COMPILE}strip "$OUT/usr/sbin/dnsmasq" 2>/dev/null || true
 # and refuses to start if it cannot resolve them. The SDK adds both to
 # etc/passwd and etc/group; fail here rather than at boot if that regressed.
 for ent in "nobody:etc/passwd" "nogroup:etc/group"; do
-        name=${ent%%:*}; file=${ent#*:}
-        grep -q "^$name:" "$OUT/$file" 2>/dev/null || {
-                echo "ERROR: dnsmasq needs '$name' in $file (user=/group= in dnsmasq.conf)" >&2
-                exit 1
-        }
+	name=${ent%%:*}; file=${ent#*:}
+	grep -q "^$name:" "$OUT/$file" 2>/dev/null || {
+		echo "ERROR: dnsmasq needs '$name' in $file (user=/group= in dnsmasq.conf)" >&2
+		exit 1
+	}
 done
 
 # --- 9. refresh the SDK's tracked rootfs/usr skeleton -----------------------
@@ -391,13 +394,35 @@ done
 # usr/share/udhcpc/default.script is what `udhcpc -s` execs; without it the WAN
 # can obtain a lease but never configure the interface.
 if [ -d "$BSP/sdk/rootfs/usr" ]; then
-        say "sdk rootfs/usr (udhcpc default.script, phoebus-check)"
-        cp -a "$BSP/sdk/rootfs/usr/." "$OUT/usr/"
-        [ -f "$OUT/usr/share/udhcpc/default.script" ] && chmod 0755 "$OUT/usr/share/udhcpc/default.script"
-        [ -f "$OUT/usr/bin/phoebus-check" ] && chmod 0755 "$OUT/usr/bin/phoebus-check"
+	say "sdk rootfs/usr (udhcpc default.script, sys-check, sys-diag)"
+	cp -a "$BSP/sdk/rootfs/usr/." "$OUT/usr/"
+	[ -f "$OUT/usr/share/udhcpc/default.script" ] && chmod 0755 "$OUT/usr/share/udhcpc/default.script"
+	[ -f "$OUT/usr/bin/sys-check" ] && chmod 0755 "$OUT/usr/bin/sys-check"
+	[ -f "$OUT/usr/bin/sys-diag" ] && chmod 0755 "$OUT/usr/bin/sys-diag"
 fi
 
 # --- 10. guard: every binary the boot bundle execs must now exist -----------
+sh "$BSP/tools/build-ui-packages.sh" "$OUT"
+ARGON2_SRC="${ARGON2_SRC:-$BSP/build/crypto-bench/argon2-src}" \
+BSP_REVISION="$(git -C "$BSP" rev-parse --short HEAD)" \
+	"$BSP/sdk/management/build.sh" "$OUT" "$STAGING" "$BSP/build/management"
+for program in mgmtd webd authd statsd configd mgmtctl mgmt-bench; do
+	[ -x "$OUT/usr/sbin/$program" ] || { echo "Missing management program: $program" >&2; exit 1; }
+done
+make -C "$BSP/sdk/gpio" CC="${CROSS_COMPILE}gcc" STRIP="${CROSS_COMPILE}strip" \
+	DESTDIR="$OUT" install
+# Staging trees may predate the native event daemon. Remove only the retired
+# helpers/service, never unrelated user files or the board LED kernel driver.
+for retired in phoebus-leds phoebus-led-event phoebus-led-lease; do
+	rm -f "$OUT/usr/sbin/$retired"
+done
+if [ -d "$OUT/etc/s6/source/leds" ]; then
+	rm -f "$OUT/etc/s6/source/leds/run" "$OUT/etc/s6/source/leds/type" "$OUT/etc/s6/source/leds/dependencies"
+	rmdir "$OUT/etc/s6/source/leds" 2>/dev/null || true
+fi
+chmod 0640 "$OUT/etc/phoebus/gpio.conf"
+chmod 0755 "$OUT/etc/s6/source/gpio-daemon/run"
+
 # This is the check whose absence let hostapd/dropbear/iptables ship missing.
 #
 # The service loop below derives the binary from each run script's `exec` line
@@ -410,28 +435,28 @@ fi
 say "verifying the boot bundle's binaries resolve"
 fail=0
 for svc in $(cat "$OUT/etc/s6/source/ok-all/contents" 2>/dev/null); do
-        run="$OUT/etc/s6/source/$svc/run"
-        [ -f "$run" ] || continue
-        execd=$(sed -n 's|^[[:space:]]*exec[[:space:]]\{1,\}\(/[^[:space:]]*/\)\{0,1\}\([A-Za-z0-9_.-]\{1,\}\).*|\2|p' "$run")
-        for w in $(printf '%s\n%s\n' "$execd" \
-                   "$(grep -oE '\b(hostapd|hostapd_cli|dropbear|dropbearkey|iptables|udhcpd|udhcpc|syslogd|klogd|brctl|ip)\b' "$run")" \
-                   | grep -v '^$' | sort -u); do
-                found=0
-                for d in bin sbin usr/bin usr/sbin usr/libexec; do
-                        [ -e "$OUT/$d/$w" ] && { found=1; break; }
-                done
-                [ "$found" = 1 ] || { echo "  MISSING: $w (needed by service '$svc')" >&2; fail=1; }
-        done
+	run="$OUT/etc/s6/source/$svc/run"
+	[ -f "$run" ] || continue
+	execd=$(sed -n 's|^[[:space:]]*exec[[:space:]]\{1,\}\(/[^[:space:]]*/\)\{0,1\}\([A-Za-z0-9_.-]\{1,\}\).*|\2|p' "$run")
+	for w in $(printf '%s\n%s\n' "$execd" \
+	           "$(grep -oE '\b(hostapd|hostapd_cli|dropbear|dropbearkey|iptables|udhcpd|udhcpc|syslogd|klogd|brctl|ip)\b' "$run")" \
+	           | grep -v '^$' | sort -u); do
+		found=0
+		for d in bin sbin usr/bin usr/sbin usr/libexec; do
+			[ -e "$OUT/$d/$w" ] && { found=1; break; }
+		done
+		[ "$found" = 1 ] || { echo "  MISSING: $w (needed by service '$svc')" >&2; fail=1; }
+	done
 done
 for s in etc/s6/scripts/nat-up etc/s6/scripts/network-up; do
-        [ -f "$OUT/$s" ] || continue
-        for w in $(grep -oE '\b(iptables|brctl|udhcpc|ip)\b' "$OUT/$s" | sort -u); do
-                found=0
-                for d in bin sbin usr/bin usr/sbin; do
-                        [ -e "$OUT/$d/$w" ] && { found=1; break; }
-                done
-                [ "$found" = 1 ] || { echo "  MISSING: $w (needed by $s)" >&2; fail=1; }
-        done
+	[ -f "$OUT/$s" ] || continue
+	for w in $(grep -oE '\b(iptables|brctl|udhcpc|ip)\b' "$OUT/$s" | sort -u); do
+		found=0
+		for d in bin sbin usr/bin usr/sbin; do
+			[ -e "$OUT/$d/$w" ] && { found=1; break; }
+		done
+		[ "$found" = 1 ] || { echo "  MISSING: $w (needed by $s)" >&2; fail=1; }
+	done
 done
 [ "$fail" = 0 ] || { echo "ERROR: the image would boot with unusable services" >&2; exit 1; }
 
@@ -441,19 +466,19 @@ done
 say "verifying shared libraries resolve"
 # `[ -e ]` follows symlinks, so a dangling link fails this the way it fails exec.
 unresolved=$(
-        for b in "$OUT"/sbin/* "$OUT"/bin/* "$OUT"/usr/sbin/* "$OUT"/usr/libexec/*; do
-                [ -f "$b" ] || continue
-                ${CROSS_COMPILE}readelf -d "$b" 2>/dev/null \
-                        | grep -oP '(?<=Shared library: \[)[^]]+'
-        done | sort -u | while read -r lib; do
-                found=0
-                for d in lib usr/lib; do [ -e "$OUT/$d/$lib" ] && found=1; done
-                [ "$found" = 1 ] || echo "$lib"
-        done)
+	for b in "$OUT"/sbin/* "$OUT"/bin/* "$OUT"/usr/sbin/* "$OUT"/usr/libexec/*; do
+		[ -f "$b" ] || continue
+		${CROSS_COMPILE}readelf -d "$b" 2>/dev/null \
+			| grep -oP '(?<=Shared library: \[)[^]]+'
+	done | sort -u | while read -r lib; do
+		found=0
+		for d in lib usr/lib; do [ -e "$OUT/$d/$lib" ] && found=1; done
+		[ "$found" = 1 ] || echo "$lib"
+	done)
 if [ -n "$unresolved" ]; then
-        echo "ERROR: these libraries are missing or dangling in the image:" >&2
-        echo "$unresolved" | sed 's/^/    /' >&2
-        exit 1
+	echo "ERROR: these libraries are missing or dangling in the image:" >&2
+	echo "$unresolved" | sed 's/^/    /' >&2
+	exit 1
 fi
 
 # --- 12. runtime dirs the services expect ---------------------------------

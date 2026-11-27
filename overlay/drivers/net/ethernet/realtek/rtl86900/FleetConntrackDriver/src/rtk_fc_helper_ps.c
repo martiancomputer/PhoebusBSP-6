@@ -36,8 +36,6 @@
 #include "rtk_fc_mgr.h"
 #include "rtk_fc_assistant.h"
 
-#include "internal.h"
-
 #if defined(CONFIG_RTK_L34_XPON_PLATFORM)
 #include <rtk/trap.h>
 #include <rtk/cpu.h>
@@ -364,7 +362,12 @@ int  rtk_fc_ct_timer_refresh(struct nf_conn *ct)
 int  rtk_fc_ct_flush(void)
 {
 #if IS_ENABLED(CONFIG_NF_CONNTRACK)
+	u32 before = nf_conntrack_count(&init_net);
+
+	pr_info("rtk_fc: conntrack flush begin: %u entries\n", before);
 	rtk_fc_g_nf_ct_iterate_cleanup(&init_net, kill_all, NULL, 0, 0);
+	pr_info("rtk_fc: conntrack flush complete: %u -> %u entries\n",
+		before, nf_conntrack_count(&init_net));
 #endif
 	return SUCCESS;
 }
@@ -3599,7 +3602,7 @@ struct proc_dir_entry *rtk_fc_mgr_proc_create_data(const char *name, umode_t mod
 
 unsigned int rtk_fc_mgr_proc_inode_id_get(struct proc_dir_entry *pProc_dir)
 {
-	return pProc_dir->low_ino;
+	return proc_entry_inode_id(pProc_dir);
 }
 
 void *rtk_fc_mgr_timer_list_kmalloc(void)

@@ -25,6 +25,9 @@
  * Include Files
  */
 #include <ioal/mem32.h>
+#include <linux/err.h>
+#include <linux/gpio/driver.h>
+#include <linux/slab.h>
 #include <rtk/switch.h>
 #include <rtk/mdio.h>
 #include <rtk/gpio.h>
@@ -959,7 +962,8 @@ static int32 _dal_rtl9607c_switch_phyCmd_checkBusy(void)
  * physically exist until the right pins are released. Releasing 65/10 alone
  * was not sufficient in testing; the bus only came alive when the GPIO-held
  * pins were freed too, so something in that set gates it and we do not yet
- * know which. Until we do, replicate exactly what worked.
+ * know which. Release unclaimed candidates only; Linux GPIO consumers must
+ * retain ownership across subsequent switch/FC initialization.
  *
  * 39 and 40 are the PCIe resets for the two WiFi cards. Freeing them reset the
  * board mid-sweep, which is how they came to be excluded. They are the only
@@ -977,6 +981,55 @@ static const int PHOEBUS_FREE_PINS[] = {
 };
 #define PHOEBUS_FREE_PINS_CNT \
 	((int)(sizeof(PHOEBUS_FREE_PINS)/sizeof(PHOEBUS_FREE_PINS[0])))
+
+static int phoebus_gpio_chip_contains(struct gpio_chip *chip, const void *data)
+{
+	unsigned int pin = *(const unsigned int *)data;
+
+	return chip->base >= 0 && pin >= chip->base &&
+	       pin - chip->base < chip->ngpio;
+}
+
+/* The early MDIO setup predates GPIO consumers. A later switch/FC setup must
+ * not undo GPIO ownership acquired by PWM LEDs, buttons or other drivers. */
+static bool phoebus_gpio_claimed(unsigned int pin)
+{
+	struct gpio_device *gdev;
+	struct gpio_chip *chip;
+	char *label;
+	bool claimed;
+
+	gdev = gpio_device_find(&pin, phoebus_gpio_chip_contains);
+	if (!gdev)
+		return false;
+	chip = gpio_device_get_chip(gdev);
+	if (!chip) {
+		gpio_device_put(gdev);
+		return true;
+	}
+	label = gpiochip_dup_line_label(chip, pin - chip->base);
+	claimed = label != NULL; /* Allocation failure also preserves the pin. */
+	if (!IS_ERR(label))
+		kfree(label);
+	gpio_device_put(gdev);
+	return claimed;
+}
+
+static void phoebus_release_unclaimed_gpio(void)
+{
+	unsigned int i, released = 0, retained = 0;
+
+	for (i = 0; i < PHOEBUS_FREE_PINS_CNT; i++) {
+		if (phoebus_gpio_claimed(PHOEBUS_FREE_PINS[i])) {
+			retained++;
+			continue;
+		}
+		if (rtk_gpio_state_set(PHOEBUS_FREE_PINS[i], DISABLED) == RT_ERR_OK)
+			released++;
+	}
+	printk("PHOEBUS-PHY: released %u unclaimed GPIOs; retained %u Linux consumers (39/40 held)\n",
+	       released, retained);
+}
 
 /* The ext-MDIO address the boot scan actually found and powered up.
  *
@@ -1158,12 +1211,7 @@ _dal_rtl9607c_switch_phyPower_set(rtk_enable_t enable)
          * what the first attempt at this saw. Freeing the MDC/MDIO pair alone
          * is not enough either; see PHOEBUS_FREE_PINS. */
         {
-            int pi;
-
-            for (pi = 0; pi < PHOEBUS_FREE_PINS_CNT; pi++)
-                rtk_gpio_state_set(PHOEBUS_FREE_PINS[pi], DISABLED);
-            printk("PHOEBUS-PHY: released %d GPIOs (39/40 held: PCIe resets)\n",
-                   PHOEBUS_FREE_PINS_CNT);
+            phoebus_release_unclaimed_gpio();
         }
         (void)mret;
 
@@ -5395,22 +5443,23 @@ static int phoebus_wan_state_get(void)
 }
 
 /* Push a decoded state into the WAN port's MAC. */
-static void phoebus_wan_apply(int state)
+static int32 phoebus_wan_apply(int state)
 {
 	rtk_port_macAbility_t ab;
+	int32 ret;
 
 	osal_memset(&ab, 0, sizeof(ab));
 	/* Read-modify-write. Building this from a zeroed struct clobbers
 	 * linkFib1g, masterMod, nwayAbility and the LPI fields, which leaves
 	 * carrier up and traffic dead -- a failure that looks exactly like a bad
 	 * cable. */
-	if (rtk_port_macForceAbility_get(PHOEBUS_WAN_PORT, &ab) != RT_ERR_OK)
-		return;
+	ret = rtk_port_macForceAbility_get(PHOEBUS_WAN_PORT, &ab);
+	if (ret != RT_ERR_OK)
+		return ret;
 
 	if (state == PHOEBUS_PS_DOWN) {
 		ab.linkStatus = PORT_LINKDOWN;
-		rtk_port_macForceAbility_set(PHOEBUS_WAN_PORT, ab);
-		return;
+		return rtk_port_macForceAbility_set(PHOEBUS_WAN_PORT, ab);
 	}
 
 	ab.speed      = phoebus_ps_speed[state];
@@ -5419,8 +5468,10 @@ static void phoebus_wan_apply(int state)
 	ab.txFc       = ENABLED;
 	ab.rxFc       = ENABLED;
 
-	rtk_port_macForceAbility_set(PHOEBUS_WAN_PORT, ab);
-	rtk_port_macForceAbilityState_set(PHOEBUS_WAN_PORT, ENABLED);
+	ret = rtk_port_macForceAbility_set(PHOEBUS_WAN_PORT, ab);
+	if (ret != RT_ERR_OK)
+		return ret;
+	return rtk_port_macForceAbilityState_set(PHOEBUS_WAN_PORT, ENABLED);
 }
 
 static struct task_struct *phoebus_wan_poll_task;
@@ -5496,6 +5547,7 @@ static int phoebus_sds_bringup(void)
 static int phoebus_wan_poll_thread(void *data)
 {
 	int sds_done = (phoebus_sds_num < 0);   /* nothing to do unless sds=0|1 */
+	unsigned int apply_fail_ticks = 0;
 
 	while (!kthread_should_stop()) {
 		int st;
@@ -5524,7 +5576,13 @@ static int phoebus_wan_poll_thread(void *data)
 		phoebus_wan_fail_ticks = 0;
 
 		if (st != phoebus_wan_last_state) {
-			phoebus_wan_apply(st);
+			int32 ret = phoebus_wan_apply(st);
+			if (ret != RT_ERR_OK) {
+				if (++apply_fail_ticks % 60 == 1)
+					printk("PHOEBUS-WAN: MAC apply failed (%d); retrying without caching PHY state\n", ret);
+				continue;
+			}
+			apply_fail_ticks = 0;
 			printk("PHOEBUS-WAN: port %d link %s -> MAC %s\n",
 			       PHOEBUS_WAN_PORT, phoebus_ps_str[st],
 			       st == PHOEBUS_PS_DOWN ? "link-down" : phoebus_ps_str[st]);
@@ -5598,8 +5656,7 @@ static ssize_t phoebus_extmdio_write(struct file *file, const char __user *buffe
 
 		sscanf(tmp + 3, "%d %d %d", &mdc, &mdio, &addr);
 
-		for (i = 0; i < PHOEBUS_FREE_PINS_CNT; i++)
-			rtk_gpio_state_set(PHOEBUS_FREE_PINS[i], DISABLED);
+		phoebus_release_unclaimed_gpio();
 
 		if (rtk_mdio_init() != RT_ERR_OK) {
 			printk("extmdio-up: rtk_mdio_init failed\n");

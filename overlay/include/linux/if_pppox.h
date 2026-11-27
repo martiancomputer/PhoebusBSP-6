@@ -105,4 +105,8 @@ extern spinlock_t stMagic_num_lock;
 
 #endif
 
+/* Byte accessors used by the vendor NAT25 parser. */
+#define pppoe_tag_data(t) ((unsigned char *)((t) + 1))
+#define pppoe_hdr_tags(h) ((unsigned char *)((h) + 1))
+
 #endif /* !(__LINUX_IF_PPPOX_H) */

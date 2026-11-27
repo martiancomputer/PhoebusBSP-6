@@ -101,6 +101,7 @@ int (*send_packet_to_upper_layer)(struct sk_buff *skb) = netif_rx ;
 #include "./8192cd_rx.h"
 #include "./8192cd_debug.h"
 
+
 #include "WlanHAL/HalPrecomp.h"
 
 #if defined(CONFIG_WLAN_HAL)
@@ -9620,6 +9621,13 @@ int rtl8192cd_open(struct net_device *dev)
 	}
 #endif
 
+	/* Phoebus debug: wlan1 reports AP-ENABLED but the radio never keys up
+	 * (tx_mgnt_pkts:0, rx_mgnt_pkts:0). The WDS branch below returns success
+	 * without initialising any hardware when base_addr is 0, and base_addr is
+	 * a legacy field modern kernels leave at 0 unless a driver sets it.
+	 * Print what we actually get before deciding. Remove once 2.4GHz beacons. */
+	printk(KERN_ERR "PHOEBUS-OPEN: %s base_addr=%#lx\n", dev->name, dev->base_addr);
+
 #ifdef WDS
 	if (dev->base_addr == 0)
 	{
@@ -9627,6 +9635,9 @@ int rtl8192cd_open(struct net_device *dev)
 		extern struct net_device *cached_wds_dev;
 		cached_wds_dev = NULL;
 #endif
+
+		printk(KERN_ERR "PHOEBUS-OPEN: %s -> WDS early return, NO hw init\n",
+		       dev->name);
 		netif_start_queue(dev);
 		return 0;
 	}
@@ -13722,6 +13733,20 @@ static void free_site_survey_res(struct ss_res *res)
 
 
 #if defined(__LINUX_2_6__) && !defined(CONFIG_COMPAT_NET_DEV_OPS)
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 15, 0)
+/* Modern netdev private ioctl dispatch no longer falls back to ndo_do_ioctl.
+ * Expose the capability-checked RAM MIB operations used by management. */
+static int rtl8192cd_private_ioctl(struct net_device *dev, struct ifreq *ifr,
+                                      void __user *data, int cmd)
+{
+    if (!capable(CAP_NET_ADMIN))
+        return -EPERM;
+    if (cmd != SIOCDEVPRIVATE + 1 && cmd != SIOCDEVPRIVATE + 2)
+        return -EOPNOTSUPP;
+    return rtl8192cd_ioctl(dev, ifr, cmd);
+}
+#endif
+
 static const struct net_device_ops rtl8192cd_netdev_ops = {
         .ndo_open               = rtl8192cd_open,
         .ndo_stop               = rtl8192cd_close,
@@ -13741,6 +13766,9 @@ static const struct net_device_ops rtl8192cd_netdev_ops = {
         .ndo_get_stats          = rtl8192cd_get_stats,
 #endif
         .ndo_do_ioctl           = rtl8192cd_ioctl,
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 15, 0)
+	.ndo_siocdevprivate = rtl8192cd_private_ioctl,
+#endif
         .ndo_start_xmit         = rtl8192cd_start_xmit,
 #if defined(CONFIG_NETDEV_MULTI_TX_QUEUE) && !defined(CONFIG_RTL_TRIBAND_SUPPORT)
         .ndo_select_queue       = rtl8192cd_select_queue,
@@ -13767,6 +13795,9 @@ static const struct net_device_ops rtl8192cd_netdev_ops_usb = {
         .ndo_get_stats          = rtl8192cd_get_stats,
 #endif
         .ndo_do_ioctl           = rtl8192cd_ioctl,
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 15, 0)
+	.ndo_siocdevprivate = rtl8192cd_private_ioctl,
+#endif
         .ndo_start_xmit         = rtl8192cd_start_xmit,
 #ifdef CONFIG_NETDEV_MULTI_TX_QUEUE
         .ndo_select_queue       = rtl8192cd_select_queue,
@@ -13790,6 +13821,9 @@ static const struct net_device_ops mesh_netdev_ops = {
         .ndo_get_stats          = rtl8192cd_get_stats,
 #endif
         .ndo_do_ioctl           = rtl8192cd_ioctl,
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 15, 0)
+	.ndo_siocdevprivate = rtl8192cd_private_ioctl,
+#endif
         .ndo_start_xmit         = mesh_start_xmit,
 };
 #endif
@@ -17503,6 +17537,8 @@ if (GET_HCI_TYPE(priv) == RTL_HCI_PCIE) {
 	if (rc)
 		goto err_out_dev;
 #endif
+/* After adapter/eFuse reads, before registration and RF initialization. */
+#include "board-calibration-test.inc"
 
 #if defined(UNIVERSAL_REPEATER) || defined(MBSSID)
 	if (IS_ROOT_INTERFACE(priv))  // is root interface
@@ -18340,6 +18376,9 @@ static const struct net_device_ops rtl8192cd_rtl_pseudodev_ops = {
         .ndo_set_mac_address    = rtl_pseudo_dev_set_hwaddr,
         .ndo_get_stats          = rtl8192cd_get_stats,
         .ndo_do_ioctl           = rtl8192cd_ioctl,
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 15, 0)
+	.ndo_siocdevprivate = rtl8192cd_private_ioctl,
+#endif
         .ndo_start_xmit         = rtl8192cd_start_xmit,
 };
 #endif
@@ -18419,6 +18458,9 @@ static const struct net_device_ops rtl8192cd_pseudodev_ops = {
         .ndo_get_stats          = rtl8192cd_get_stats,
 #endif
         .ndo_do_ioctl           = rtl8192cd_ioctl,
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 15, 0)
+	.ndo_siocdevprivate = rtl8192cd_private_ioctl,
+#endif
         .ndo_start_xmit         = rtl8192cd_start_xmit,
 };
 #endif
@@ -20535,4 +20577,3 @@ module_init(rtl8192cd_init);
 module_exit(rtl8192cd_exit);
 #endif /* #if defined(CONFIG_RTL_ULINKER_WLAN_DELAY_INIT) */
 #endif
-
