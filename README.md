@@ -1,5 +1,17 @@
 # PhoebusBSP-6
 
+> [!WARNING]
+> **End of life — retired on 2026-12-12.** This repository is retained as a
+> historical Linux 6.18 bring-up reference. It no longer receives maintained
+> firmware releases, security fixes, driver fixes or routine hardware testing.
+> New development continues in [PhoebusBSP-7](https://github.com/martiancomputer/PhoebusBSP-7)
+> and the [shared SDK](https://github.com/martiancomputer/Phoebus-SDK).
+>
+> Existing source and history remain available. The instructions and verification
+> claims below describe the historical port; they are not a current support or
+> security guarantee. See the [retirement notice](EOL.md) before reusing it.
+
+
 Linux **6.18 LTS** board support for Realtek Phoebus (RTL9607C / RTL9607Cv2 —
 big-endian MIPS32r2 interAptiv, MIPS_CPS + MT SMP / 4 VPEs, GIC).
 
